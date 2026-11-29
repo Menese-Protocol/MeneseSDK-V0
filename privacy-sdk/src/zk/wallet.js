@@ -10,6 +10,7 @@
 import nacl from "tweetnacl";
 import { envelopeContext, decoyFor } from "./envelope.js";
 import { hexToBytes, bytesToHex, anonymousDirectory, oneTimeLedger } from "./ic.js";
+import { sendWithWork } from "./proofWork.js";
 import { CANISTERS, BASE, HOST, VIEW_TAG_ENABLED, VIEW_TAG_CUTOVER, BLOCKS_PER_PAGE, BIRTHDAY_RECOVERY_ENABLED } from "./config.js";
 import { Principal } from "@dfinity/principal";
 
@@ -733,7 +734,7 @@ export async function shield(actors, wasm, keys, account, valueE8s) {
     note_ciphertext: sealNote(account.encPk, { v: value, rho, rcm }),
     proof_hex: dep.proof_hex,
   };
-  const res = await actors.ledger.shield(args);
+  const res = await sendWithWork(actors.ledger, "shield", args);
   return { res, cm: dep.cm_hex };
 }
 
@@ -794,7 +795,7 @@ export async function privateTransferEx(actors, wasm, keys, { inputs, outputs, f
   // Submitted from a one-time identity (ic.js oneTimeLedger): the proof authorises the transfer, so
   // the user's own principal never appears on it.
   const { ledger, sender } = await oneTimeLedger();
-  const res = await ledger.confidential_transfer(args);
+  const res = await sendWithWork(ledger, "confidential_transfer", args);
   return { res, tx, sender };
 }
 
@@ -873,7 +874,7 @@ export async function unshield(actors, wasm, keys, account, inNotes, outE8s) {
     proof_hex: tx.proof_hex,
     claim_envelope: [], // the ledger refuses an envelope on an unshield; the field must still be named
   };
-  return actors.ledger.confidential_transfer(args);
+  return sendWithWork(actors.ledger, "confidential_transfer", args);
 }
 
 // ---- PIR: private note lookup. Encrypted selectors leave the browser; NO index is ever sent ----

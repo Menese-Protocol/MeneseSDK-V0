@@ -1,0 +1,28 @@
+{
+  "name": "menese-privacy-sdk-tests",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The Privacy SDK's dependencies (as the README lists them) and its test tools. Apps copy src/ and install the dependencies; this file is for running the SDK's own tests.",
+  "scripts": {
+    "test": "vitest run --pool=forks --maxWorkers=1 --no-file-parallelism --exclude '.control/**' --exclude '.planted/**' --exclude 'node_modules/**' src test/unit",
+    "test:pocketic": "node --import tsx test/pocketic/acceptance.mts",
+    "test:planted": "node test/planted-faults.mjs"
+  },
+  "dependencies": {
+    "@dfinity/agent": "^3.4.3",
+    "@dfinity/auth-client": "^3.4.3",
+    "@dfinity/candid": "^3.4.3",
+    "@dfinity/identity": "^3.4.3",
+    "@dfinity/principal": "^3.4.3",
+    "@dfinity/vetkeys": "^0.4.0",
+    "@noble/hashes": "^1.8.0",
+    "tweetnacl": "^1.0.3"
+  },
+  "devDependencies": {
+    "@dfinity/pic": "0.25.0",
+    "@icp-sdk/core": "6.1.1",
+    "tsx": "4.23.15",
+    "vitest": "4.1.12"
+  }
+}

@@ -27,6 +27,23 @@ The ledger charges the same fees to every app that uses it:
 
 `engine.quote(...)` returns the exact cost of an action before the user confirms it.
 
+## The ledger's proof gate
+
+Since the hardening release (MPV proposals 8 and 9, 29 Nov 2026), the ledger guards the proof checks it
+makes for free. While no forged proof fails, a deposit or private send needs nothing more than its proof.
+When forged proofs fail, the ledger asks each new deposit and private send to carry a small proof of
+work: a counter whose SHA-256 hash, together with the call and the gate's current count of failures, has
+a given number of leading zero bits. The difficulty starts at 0 and rises one bit for every 4 failures in
+a minute, up to 24 bits (about 16.8 million hashes on average at 24 bits); it falls one bit for each quiet minute.
+
+The engine reads the gate before each action and does the work itself, so an app has nothing to add. If
+the ledger has spent its allowance of failed checks for the current minute, the action stops before
+anything is sent, with the message `The pool is refusing free proofs for the rest of this minute after
+failed ones; try again in a minute.`
+
+Earlier releases of this SDK cannot sync with the ledger since that upgrade: see
+[`CHANGELOG.md`](./CHANGELOG.md).
+
 ## What is in this folder
 
 | Path | What it does |
@@ -39,6 +56,9 @@ The ledger charges the same fees to every app that uses it:
 | `src/node.js` | the same engine in Node, for a shop's server: worker threads, wasm and keys from disk, cache in files |
 | `src/mainnet.ts` | the mainnet network settings |
 | `src/zk/` | the client underneath: notes, proofs, transfers, claim envelopes, key loading |
+| `src/zk/poolInterface.js` | reads the interface the ledger publishes (certified) and encodes each call for it |
+| `src/zk/proofWork.js` | the work a deposit or private send carries when the ledger's proof gate asks for it |
+| `src/zk/declarations/` | the ledger's bindings (before and since the hardening release), the interface they were generated from, and their SHA-256 |
 | `src/zk/prover-pkg/` | the prover, compiled to wasm from `demo-frontend/prover-wasm` in the ledger repository |
 | `claim-scan-wasm/` | source of the claim scanner (`src/zk/claim-scan-pkg/` is its wasm build) |
 | `tools/split-zk-keys.mjs` | prepares the proving keys for your app to serve |
@@ -46,12 +66,15 @@ The ledger charges the same fees to every app that uses it:
 | `CLAIMABLE-PAYMENTS.md` | how claimable payments work: envelopes, claiming, taking back, finding a payment |
 | `PAYMENTS.md` | payment references, order ids, the shop inbox and receipts |
 | `examples/shop-inbox/` | a Node shop that marks orders paid as their payments arrive |
+| `test/` | the SDK's own tests: unit tests, the PocketIC acceptance against the real modules, planted faults |
+| `CHANGELOG.md` | what changed in each release |
 
 ## Install
 
 ```
 npm install @dfinity/agent@^3.4.3 @dfinity/principal@^3.4.3 @dfinity/identity@^3.4.3 \
-    @dfinity/auth-client@^3.4.3 @dfinity/candid@^3.4.3 @dfinity/vetkeys@^0.4.0 tweetnacl@^1.0.3
+    @dfinity/auth-client@^3.4.3 @dfinity/candid@^3.4.3 @dfinity/vetkeys@^0.4.0 tweetnacl@^1.0.3 \
+    @noble/hashes@^1.8.0
 ```
 
 Copy `src/` into your app. The workers are ES modules, so your bundler must support
@@ -145,6 +168,15 @@ part of the hash) and prints:
 ```
 cbf5088fb928a2265c1bc1cf450ef1fab0cbce867dd15ba537ad5d6e43790e2d  src/zk/prover-pkg/pool_prover_wasm_bg.wasm
 83d00feeca0ac3a3d8a5cf24c989de2ce1aae85582d83897d86ce12f44d86b98  src/zk/claim-scan-pkg/claim_scan_wasm_bg.wasm
+```
+
+## Run the tests
+
+```
+npm install
+npm test                 # unit tests
+npm run test:planted     # each planted fault must be caught by its named test
+npm run test:pocketic    # the real modules on PocketIC; see test/README.md for the modules it needs
 ```
 
 ## What the client does for privacy

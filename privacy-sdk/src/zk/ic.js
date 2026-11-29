@@ -3,7 +3,8 @@ import { HttpAgent, Actor, AnonymousIdentity } from "@dfinity/agent";
 import { Ed25519KeyIdentity } from "@dfinity/identity";
 import { Principal } from "@dfinity/principal";
 import { HOST, CANISTERS } from "./config.js";
-import { idlFactory as ledgerIdl } from "./declarations/zk_ledger.did.js";
+// The pool actor encodes each call with the bindings of the interface the pool publishes (poolInterface.js).
+import { poolActor } from "./poolInterface.js";
 
 // The ICRC-1/2 surface the client uses on the pool's token (ICP on mainnet): balance, fee, approve.
 const tokenIdl = ({ IDL }) => {
@@ -84,7 +85,7 @@ async function agentFor(identity) {
 /// identity exists, because the keyset is loaded before the user connects.
 export async function anonymousLedger() {
   const agent = await agentFor(new AnonymousIdentity());
-  return Actor.createActor(ledgerIdl, { agent, canisterId: CANISTERS.zk_ledger });
+  return poolActor(agent, CANISTERS.zk_ledger);
 }
 
 /// Read-only directory actor with no identity: an address lookup made this way does not tell the
@@ -108,14 +109,14 @@ export async function anonymousTokenBalance(principal) {
 export async function oneTimeLedger() {
   const identity = Ed25519KeyIdentity.generate();
   const agent = await agentFor(identity);
-  return { ledger: Actor.createActor(ledgerIdl, { agent, canisterId: CANISTERS.zk_ledger }), sender: identity.getPrincipal() };
+  return { ledger: poolActor(agent, CANISTERS.zk_ledger), sender: identity.getPrincipal() };
 }
 
 export async function actorsFor(identity) {
   const agent = await agentFor(identity);
   return {
     principal: identity.getPrincipal(),
-    ledger: Actor.createActor(ledgerIdl, { agent, canisterId: CANISTERS.zk_ledger }),
+    ledger: poolActor(agent, CANISTERS.zk_ledger),
     token: Actor.createActor(tokenIdl, { agent, canisterId: CANISTERS.token }),
     directory: Actor.createActor(directoryIdl, { agent, canisterId: CANISTERS.directory }),
   };
@@ -130,7 +131,7 @@ export async function anonymousActorsAt({ host, zkLedger, directory }) {
   const agent = new HttpAgent({ host, identity: new AnonymousIdentity() });
   if (host.includes("127.0.0.1") || host.includes("localhost")) await agent.fetchRootKey();
   return {
-    ledger: Actor.createActor(ledgerIdl, { agent, canisterId: zkLedger }),
+    ledger: poolActor(agent, zkLedger),
     directory: Actor.createActor(directoryIdl, { agent, canisterId: directory }),
   };
 }

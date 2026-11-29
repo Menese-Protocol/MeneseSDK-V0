@@ -1,0 +1,6 @@
+# zk_ledger_h.did: the candid:service the pools' hardening release publishes (ICP pool module .wasm.gz 96eaf303…,
+# ckBTC pool a608cb55…; the same text for both). zk_ledger_h.did.js: two comment lines, then `didc bind -t js`
+# (didc 0.5.4) of zk_ledger_h.did. zk_ledger.did.js: the live pools' bindings, unchanged.
+9e24fb83852f35c21c065bd21368bced718a7dcd1800a16bb8e9375daff91e20  zk_ledger_h.did
+1866c33ab9335652a8e9be971529fe4a479d8e82b3e72c6a9aeb307f64461ee0  zk_ledger_h.did.js
+ddc1d7da557ab0ad0f51503ef99f598ca1a68403e9f7dfa9a955c29479bcff73  zk_ledger.did.js

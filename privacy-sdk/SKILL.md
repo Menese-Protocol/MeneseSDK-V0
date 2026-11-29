@@ -49,6 +49,12 @@ Fees on the live ledger (read on 31 Oct 2026; the engine reads them again in `op
 
 Never hard-code fees in the screen. Show `engine.quote(...)` before every send and move out.
 
+The shielded ledger runs its hardening release since 29 Nov 2026 (MPV proposals 8 and 9). The engine
+reads the interface the ledger publishes and speaks it, and does the proof of work the ledger's proof
+gate asks for (see "The ledger's proof gate" in `README.md`). Releases of this SDK before 1.1.0 cannot
+sync with the ledger any more: if the project has a copy older than 1.1.0 (no `CHANGELOG.md` in it),
+replace it with this one.
+
 ## 3. How the app connects to each canister
 
 Your code calls the engine. The engine makes these calls (all in `src/zk/ic.js`, `src/zk/wallet.js`,
@@ -124,7 +130,8 @@ Do not edit, rebuild or replace anything under `zk/prover-pkg/` or `zk/claim-sca
 
 ```bash
 npm install @dfinity/agent@^3.4.3 @dfinity/principal@^3.4.3 @dfinity/identity@^3.4.3 \
-    @dfinity/auth-client@^3.4.3 @dfinity/candid@^3.4.3 @dfinity/vetkeys@^0.4.0 tweetnacl@^1.0.3
+    @dfinity/auth-client@^3.4.3 @dfinity/candid@^3.4.3 @dfinity/vetkeys@^0.4.0 tweetnacl@^1.0.3 \
+    @noble/hashes@^1.8.0
 ```
 
 ### Step 2b: TypeScript settings
@@ -363,6 +370,8 @@ Every refused action throws before anything moves, with a message meant for peop
 | `The ledger's proof keys are not locked yet...` | ledger keys not frozen | stop; never bypass |
 | `The proving keys do not belong to this ledger's verifying keys.` / `keyset asset ... returned HTTP ...` | wrong or missing key files | redo Step 3 and check the `/zk-keys` URL |
 | `The first part went through, but the second part has no notes to spend...` | a claimable payment stopped halfway | `sync()`; the first part is safe and can be taken back or completed |
+| `The pool is refusing free proofs for the rest of this minute after failed ones; try again in a minute.` | the ledger's proof gate is closed for this minute (someone sent it forged proofs); nothing was sent | let the user try again after a minute; do not retry in a loop |
+| `the pool's interface is not one this client knows` / `the pool publishes no interface` | the ledger runs an interface this copy of the SDK was not built for; nothing was sent | update the SDK from this repository |
 
 ## 7. Rules for the agent
 
