@@ -1,0 +1,808 @@
+type Value = 
+ variant {
+   Array: vec Value;
+   Blob: blob;
+   Int: int;
+   Map: vec record {
+              text;
+              Value;
+            };
+   Nat: nat;
+   Text: text;
+ };
+type TreeState = 
+ record {
+   filled: vec text;
+   next_index: nat64;
+   root: text;
+ };
+type TransferFromArgs = 
+ record {
+   amount: nat;
+   created_at_time: opt nat64;
+   fee: opt nat;
+   from: Account;
+   memo: opt blob;
+   spender_subaccount: opt blob;
+   to: Account;
+ };
+type TransferArgs = 
+ record {
+   anchor: blob;
+   claim_envelope: opt blob;
+   created_at_time: opt nat64;
+   fee: nat64;
+   nullifier_1: blob;
+   nullifier_2: blob;
+   output_1: OutputRecord;
+   output_2: OutputRecord;
+   proof_hex: text;
+   recipient: opt Account;
+   v_pub_out: nat64;
+   work: opt blob;
+ };
+type TransferArg = 
+ record {
+   amount: nat;
+   created_at_time: opt nat64;
+   fee: opt nat;
+   from_subaccount: opt blob;
+   memo: opt blob;
+   to: Account;
+ };
+type StripeTrace = 
+ record {
+   cells_scanned: nat;
+   columns_scanned: nat;
+   indexed_upto: nat;
+   instructions: nat64;
+   selector_decryptions: nat;
+   target_dependent_branches: nat;
+   target_index_parameters: nat;
+ };
+type StorageStatus = 
+ record {
+   completed_shield_capacity: nat;
+   completed_shield_digest: blob;
+   completed_shield_entries: nat;
+   completed_shield_region_bytes: nat;
+   completed_unshield_capacity: nat;
+   completed_unshield_digest: blob;
+   completed_unshield_entries: nat;
+   completed_unshield_region_bytes: nat;
+   layout_version: nat;
+   note_bytes: nat;
+   note_digest: blob;
+   note_entries: nat;
+   note_log_region_bytes: nat;
+   nullifier_capacity: nat;
+   nullifier_digest: blob;
+   nullifier_entries: nat;
+   nullifier_region_bytes: nat;
+   root_capacity: nat;
+   root_digest: blob;
+   root_entries: nat;
+   root_region_bytes: nat;
+ };
+type RtsStatus = 
+ record {
+   heap_size: nat;
+   max_live_size: nat;
+   memory_size: nat;
+   reclaimed: nat;
+   total_allocation: nat;
+ };
+type Result_9 = 
+ variant {
+   err: text;
+   ok: AuditStatus;
+ };
+type Result_8 = 
+ variant {
+   err: text;
+   ok: nat;
+ };
+type Result_7 = 
+ variant {
+   err: text;
+   ok: ClaimStatus;
+ };
+type Result_6 = 
+ variant {
+   err: text;
+   ok: opt NoteShape;
+ };
+type Result_5 = 
+ variant {
+   err: text;
+   ok: PrepaidFeeStatus;
+ };
+type Result_4 = 
+ variant {
+   err: text;
+   ok: ProofGuardStatus;
+ };
+type Result_3 = 
+ variant {
+   err: text;
+   ok: ProtocolFeeStatus;
+ };
+type Result_24 = 
+ variant {
+   err: text;
+   ok: record {
+         done: bool;
+         next: nat64;
+         offenders: nat;
+         scanned: nat;
+       };
+ };
+type Result_23 = 
+ variant {
+   err: text;
+   ok: bool;
+ };
+type Result_22 = 
+ variant {
+   err: text;
+   ok: AtomicityStatus;
+ };
+type Result_21 = 
+ variant {
+   err: text;
+   ok: record {
+         leaf: blob;
+         path: vec record {
+                     blob;
+                     bool;
+                   };
+       };
+ };
+type Result_20 = 
+ variant {
+   err: text;
+   ok;
+ };
+type Result_2 = 
+ variant {
+   err: text;
+   ok: LedgerStatus;
+ };
+type Result_19 = 
+ variant {
+   err: text;
+   ok: record {
+         c_tip: blob;
+         note_count: nat;
+         root: blob;
+       };
+ };
+type Result_18 = 
+ variant {
+   err: text;
+   ok: record {
+         shield: opt PendingShield;
+         unshield: opt PendingUnshield;
+       };
+ };
+type Result_17 = 
+ variant {
+   err: text;
+   ok: Pir2Params;
+ };
+type Result_16 = 
+ variant {
+   err: text;
+   ok: record {
+         blob;
+         StripeTrace;
+       };
+ };
+type Result_15 = 
+ variant {
+   err: text;
+   ok: Pir2Status;
+ };
+type Result_14 = 
+ variant {
+   err: text;
+   ok: record {
+         covered: nat;
+         digest: blob;
+       };
+ };
+type Result_13 = 
+ variant {
+   err: text;
+   ok: Account;
+ };
+type Result_12 = 
+ variant {
+   err: text;
+   ok: blob;
+ };
+type Result_11 = 
+ variant {
+   err: text;
+   ok:
+    record {
+      change_notes_lost: nat;
+      nullifiers_burned: nat;
+      payout_found: bool;
+      pool_debited: nat;
+    };
+ };
+type Result_10 = 
+ variant {
+   err: text;
+   ok: TreeState;
+ };
+type Result_1 = 
+ variant {
+   err: text;
+   ok: StorageStatus;
+ };
+type Result = 
+ variant {
+   err: text;
+   ok: opt blob;
+ };
+type ReceiveStatus = 
+ record {
+   claim_fee: nat;
+   claim_fees: nat;
+   claimed: nat;
+   claims: nat;
+   ledger_fee: nat;
+   pending: opt AtomicityPending;
+   resume_after_ns: opt nat64;
+   resume_interval_ns: nat64;
+ };
+type ReceiveClaimArgs = 
+ record {
+   commitment: blob;
+   ephemeral_key: blob;
+   note_ciphertext: blob;
+   proof_hex: text;
+   public_key: blob;
+   value: nat64;
+   work: opt blob;
+ };
+type ProtocolFeeStatus = 
+ record {
+   pool_custody_at_rest: nat;
+   recipient: opt Account;
+   revenue: nat;
+   send_fee: nat;
+   transparent_ledger_fee: nat;
+   treasury: nat;
+   treasury_account: Account;
+   unshield_bps: nat;
+ };
+type ProtocolFeeConfig = 
+ record {
+   recipient: opt Account;
+   send_fee: nat64;
+   unshield_bps: nat64;
+ };
+type ProofGuardStatus = 
+ record {
+   budget_spent: bool;
+   cycles_accepted: nat;
+   difficulty: nat;
+   epoch: nat;
+   failures: nat;
+   failures_total: nat;
+   paid_checks: nat;
+   settings: ProofGuardSettings;
+   window_ns: nat64;
+   window_start_ns: nat64;
+ };
+type ProofGuardSettings = 
+ record {
+   fail_budget: nat64;
+   verify_price: nat64;
+   work_d_base: nat64;
+   work_d_max: nat64;
+   work_step: nat64;
+   work_window_s: nat64;
+ };
+type PrepaidFeeStatus = 
+ record {
+   completed_intents: nat;
+   enabled: bool;
+   fee_account: Account;
+   holders: nat;
+   pending: opt PendingPrepaid;
+   rate: nat;
+   revenue: nat;
+   total_prepaid: nat;
+ };
+type PrepaidDepositArgs = 
+ record {
+   client_nonce: blob;
+   created_at_time: nat64;
+   from_subaccount: opt blob;
+   value: nat64;
+ };
+type Pir2Status = 
+ record {
+   backfill_cursor: nat;
+   backfilling: bool;
+   enabled: bool;
+   fold_inflight: bool;
+   fold_retries: nat;
+   fold_trap_armed: nat;
+   index_status: Pir2IndexStatus;
+   indexed_upto: nat;
+   lag: nat;
+   last_chunk_instructions: nat64;
+   last_fold_error: opt text;
+   note_count: nat;
+   record_count: nat;
+   repair: opt Pir2RepairStatus;
+   shard_size: nat;
+ };
+type Pir2RepairStatus = 
+ record {
+   from_shard: nat;
+   phase: text;
+ };
+type Pir2Params = 
+ record {
+   a_domain: blob;
+   hint_lwe_n: nat;
+   m_cols: nat;
+   m_rows: nat;
+   record_bytes: nat;
+   records_per_column: nat;
+   shard_size: nat;
+ };
+type Pir2IndexStatus = 
+ variant {
+   catching_up;
+   degraded;
+   ok;
+   repairing;
+ };
+type PendingUnshield = 
+ record {
+   anchor_before: blob;
+   attempts: nat;
+   base_epoch: nat;
+   caller: principal;
+   intent_id: blob;
+   ledger_tip_before: nat;
+   next_tree: TreeState;
+   nullifier_1: blob;
+   nullifier_2: blob;
+   output_1: OutputRecord;
+   output_2: OutputRecord;
+   pool_debit: nat;
+   public_value: nat64;
+   recipient_binding: blob;
+   root_after: blob;
+   transfer_args: TransferArg;
+   verifier_outcome: text;
+ };
+type PendingShield = 
+ record {
+   anchor_before: blob;
+   attempts: nat;
+   base_epoch: nat;
+   caller: principal;
+   intent_id: blob;
+   ledger_tip_before: nat;
+   next_tree: TreeState;
+   output: OutputRecord;
+   root_after: blob;
+   transfer_args: TransferFromArgs;
+   value: nat64;
+   verifier_outcome: text;
+ };
+type PendingPrepaid = 
+ record {
+   attempts: nat;
+   caller: principal;
+   intent_id: blob;
+   ledger_tip_before: nat;
+   op:
+    variant {
+      deposit: record {
+                 transfer_args: TransferFromArgs;
+                 value: nat64;
+               };
+      withdraw:
+       record {
+         "reserved": nat;
+         source: variant {
+                   balance;
+                   revenue;
+                   sweep;
+                   treasury;
+                 };
+         transfer_args: TransferArg;
+       };
+    };
+ };
+type OutputRecord = 
+ record {
+   commitment: blob;
+   ephemeral_key: blob;
+   note_ciphertext: blob;
+ };
+type NoteShapeArg = 
+ record {
+   ephemeral_key_len: nat64;
+   note_ciphertext_len: nat64;
+ };
+type NoteShape = 
+ record {
+   ephemeral_key_len: nat;
+   note_ciphertext_len: nat;
+ };
+type MutationResult = 
+ record {
+   epoch: nat;
+   instructions: nat64;
+   note_count: nat;
+   note_root: blob;
+   nullifier_count: nat;
+   outcome: text;
+   pool_value: nat;
+   verifier_outcome: text;
+ };
+type LweQueryTrace = 
+ record {
+   instructions: nat64;
+   lwe_dimension: nat;
+   output_bits: nat;
+   records_scanned: nat;
+   selector_decryptions: nat;
+   selectors_received: nat;
+   target_dependent_branches: nat;
+   target_index_parameters: nat;
+ };
+type LwePirResponse = 
+ record {
+   ciphertexts: vec LweCiphertext;
+   snapshot_root: blob;
+   trace: LweQueryTrace;
+ };
+type LwePirArgs = record {selectors: vec LweCiphertext;};
+type LweCiphertext = 
+ record {
+   a: vec nat64;
+   b: nat64;
+ };
+type LedgerStatus = 
+ record {
+   administrator: opt principal;
+   configured: bool;
+   epoch: nat;
+   historical_root_count: nat;
+   log_length: nat;
+   note_count: nat;
+   note_root: blob;
+   nullifier_count: nat;
+   pool_value: nat;
+   transfer_statement_version: nat;
+   tree_state: opt TreeState;
+ };
+type GetBlocksResult = 
+ record {
+   archived_blocks: vec ArchivedBlocks;
+   blocks: vec Block;
+   log_length: nat;
+ };
+type GetBlocksCallback = func (vec GetBlocksArgs) -> (GetBlocksResult) query;
+type GetBlocksArgs = 
+ record {
+   length: nat;
+   start: nat;
+ };
+type GetArchivesArgs = record {from: opt principal;};
+type DepositArgs = 
+ record {
+   client_nonce: blob;
+   commitment: blob;
+   created_at_time: nat64;
+   ephemeral_key: blob;
+   from_subaccount: opt blob;
+   note_ciphertext: blob;
+   proof_hex: text;
+   value: nat64;
+   work: opt blob;
+ };
+type DataCertificate = 
+ record {
+   certificate: blob;
+   hash_tree: blob;
+ };
+type CompactTarget = 
+ variant {
+   nullifiers;
+   roots;
+   shields;
+   unshields;
+ };
+type ClaimStatus = 
+ record {
+   envelope_len: nat;
+   required: bool;
+   total: nat;
+ };
+type ClaimRecord = 
+ record {
+   envelope: blob;
+   index: nat;
+   note_position: nat;
+   time: int;
+ };
+type ClaimLogPage = 
+ record {
+   records: vec ClaimRecord;
+   total: nat;
+ };
+type CertifiedSnapshot = 
+ record {
+   archive_manifest: blob;
+   certificate: opt blob;
+   encoding_version: nat;
+   hash_tree: blob;
+   last_block_hash: opt blob;
+   last_block_index: opt nat;
+   note_count: nat;
+   note_root: blob;
+ };
+type Block = 
+ record {
+   block: Value;
+   id: nat;
+ };
+type AuditStatus = 
+ record {
+   audit_epoch: nat;
+   chunk_retries: nat;
+   cursor: nat;
+   guard: opt text;
+   guard_epoch: nat;
+   last_chunk_at: opt nat64;
+   last_completed_at: opt nat64;
+   phase: AuditPhase;
+   state: AuditState;
+   total: nat;
+ };
+type AuditState = 
+ variant {
+   fail: record {
+           code: text;
+           index: nat;
+         };
+   pass;
+   running;
+ };
+type AuditPhase = 
+ variant {
+   log_index;
+   notes;
+   set_nullifiers;
+   set_roots;
+   set_shields;
+   set_unshields;
+   tail;
+ };
+type AuditChunkResult = 
+ record {
+   done: bool;
+   resume_cursor: nat;
+ };
+type AtomicityStatus = 
+ record {
+   completed_intent_digest: blob;
+   completed_intents: nat;
+   completed_unshield_intent_digest: blob;
+   completed_unshield_intents: nat;
+   history_adapter: opt principal;
+   icp_history: bool;
+   pending: opt AtomicityPending;
+   pending_unshield: opt AtomicityPending;
+   pool_account: Account;
+   test_fault_armed: bool;
+   token_configured: bool;
+   token_ledger: opt principal;
+   transparent_ledger_decimals: nat8;
+   transparent_ledger_fee: nat;
+ };
+type AtomicityPending = 
+ record {
+   attempts: nat;
+   base_epoch: nat;
+   intent_id: blob;
+   ledger_tip_before: nat;
+   verifier_outcome: text;
+ };
+type ArchivedBlocks = 
+ record {
+   args: vec GetBlocksArgs;
+   callback: GetBlocksCallback;
+ };
+type ArchiveInfo = 
+ record {
+   canister_id: principal;
+   end: nat;
+   start: nat;
+ };
+type Account = 
+ record {
+   owner: principal;
+   subaccount: opt blob;
+ };
+service : {
+  __audit_chunk: () -> (AuditChunkResult);
+  __detect_rebuild_chunk: () -> (bool);
+  __pir2_fold_chunk: (trapNow: bool) -> (bool);
+  atomicity_status: () -> (AtomicityStatus) query;
+  audit_status: () -> (AuditStatus) query;
+  canonicality_scan: (target: CompactTarget, from: nat64, count: nat64) ->
+   (Result_24) query;
+  certified_snapshot: () -> (CertifiedSnapshot) query;
+  claim_envelopes: (start64: nat64, count64: nat64) -> (ClaimLogPage) query;
+  claim_receive: (args: ReceiveClaimArgs) -> (MutationResult);
+  claim_status: () -> (ClaimStatus) query;
+  clear_audit_guard: () -> (Result_9);
+  compact_cost: () -> (nat64) query;
+  compact_nullifier_set: (budget: nat64) -> (Result_23);
+  compact_set: (target: CompactTarget, budget: nat64) -> (Result_23);
+  confidential_transfer: (args: TransferArgs) -> (MutationResult);
+  configure: (verifierId: principal, treeOracleId: principal, transferVkHex:
+   text, depositVkHex: text) -> (Result_2);
+  configure_cost: () -> (nat64) query;
+  configure_icp_token_ledger: (icpLedgerId: principal, poolSubaccount:
+   opt blob) -> (Result_22);
+  configure_token_ledger: (tokenLedgerId: principal, historyAdapterId:
+   principal, poolSubaccount: opt blob) -> (Result_22);
+  dao_resume_prepaid: () -> (Result_8);
+  dao_resume_shield: () -> (MutationResult);
+  dao_resume_unshield: () -> (MutationResult);
+  dao_set_proof_guard: (settings: ProofGuardSettings) -> ();
+  dao_set_protocol_fee: (config: ProtocolFeeConfig) -> ();
+  detect_boundary_proof: (j64: nat64) -> (Result_21) query;
+  detect_chain_disable: () -> (Result_20);
+  detect_chain_enable: () -> (Result_20);
+  detect_chain_rebuild: () -> (Result_20);
+  detect_chain_rebuild_resume: () -> (Result_20);
+  detect_rebuild_status: () ->
+   (record {
+      active: bool;
+      cursor: nat;
+      error: opt text;
+    }) query;
+  detect_stream_anchor: () -> (Result_19) query;
+  detection_stream: (start64: nat64, count64: nat64) -> (blob) query;
+  finalize_divergence: () ->
+   (record {
+      count: nat;
+      last_intent: opt blob;
+    }) query;
+  forged_proof_guard_status: () -> (ProofGuardStatus) query;
+  freeze_verifying_keys: (expectedAnchor: blob) -> (Result_12);
+  get_note_shape: () -> (opt NoteShape) query;
+  governance_binding: () ->
+   (record {
+      administrator: opt principal;
+      binding:
+       opt
+        record {
+          bound_at: int;
+          governance: principal;
+          ledger: principal;
+          root: principal;
+        };
+      note: text;
+    }) query;
+  icrc3_get_archives: (_args: GetArchivesArgs) -> (vec ArchiveInfo) query;
+  icrc3_get_blocks: (args: vec GetBlocksArgs) -> (GetBlocksResult) query;
+  icrc3_get_tip_certificate: () -> (opt DataCertificate) query;
+  icrc3_supported_block_types: () ->
+   (vec record {
+          block_type: text;
+          url: text;
+        }) query;
+  is_known_root: (root: blob) -> (bool) query;
+  is_nullifier_spent: (nullifier: blob) -> (bool) query;
+  note_tree_checkpoint: (page: nat64) -> (opt TreeState) query;
+  pending_intent_detail: () -> (Result_18) query;
+  pir2_enable: (shardSize64: nat64) -> (Result_15);
+  pir2_hint_chunk: (shard64: nat64, offset64: nat64, len64: nat64) ->
+   (Result_12) query;
+  pir2_params: () -> (Result_17) query;
+  pir2_query: (shard64: nat64, fill64: nat64, stripe64: nat64, kCols64:
+   nat64, qu: blob) -> (Result_16) query;
+  pir2_record_stream: (start64: nat64, count64: nat64) -> (Result_12) query;
+  pir2_reindex: (fromShard64: nat64) -> (Result_15);
+  pir2_status: () -> (Pir2Status) query;
+  pir2_stream_boundary: () -> (Result_14) query;
+  pir_query_lwe: (args: LwePirArgs) -> (LwePirResponse) query;
+  postupgrade_stats: () ->
+   (record {
+      heap_after: nat;
+      heap_before: nat;
+      instructions: nat64;
+    }) query;
+  prepaid_fee_balance: () -> (nat) query;
+  prepaid_fee_collect: (amount: nat64, to: Account, createdAt: nat64) ->
+   (Result_8);
+  prepaid_fee_deposit: (args: PrepaidDepositArgs) -> (Result_8);
+  prepaid_fee_status: () -> (PrepaidFeeStatus) query;
+  prepaid_fee_withdraw: (amount: nat64, createdAt: nat64) -> (Result_8);
+  protocol_fee_status: () -> (ProtocolFeeStatus) query;
+  protocol_fee_sweep: (amount: nat64, createdAt: nat64) -> (Result_8);
+  protocol_treasury_withdraw: (amount: nat64, createdAt: nat64) -> (Result_8);
+  quarantine_status: () -> (bool, vec text) query;
+  receive_account: (public_key: blob) -> (Result_13) query;
+  receive_status: () -> (ReceiveStatus) query;
+  recipient_binding: (recipient: Account) -> (Result_12) query;
+  release_unfinalizable_unshield: () -> (Result_11);
+  repair_tree_state: (lanes: vec text, next_index: nat64) -> (Result_10);
+  required_transfer_fee: (v_pub_out: nat64) -> (nat) query;
+  restart_audit: () -> (Result_9);
+  resume_prepaid: () -> (Result_8);
+  resume_receive: () -> (MutationResult);
+  resume_shield: () -> (MutationResult);
+  resume_unshield: () -> (MutationResult);
+  rotate_verifying_keys_v2: (expectedOldTransferVkHex: text,
+   expectedOldDepositVkHex: text, newTransferVkHex: text, newDepositVkHex:
+   text) -> (Result_2);
+  rts_status: () -> (RtsStatus) query;
+  set_claim_envelopes_required: (required: bool) -> (Result_7);
+  set_note_shape: (shapeArg: opt NoteShapeArg) -> (Result_6);
+  set_prepaid_fee: (enabled: bool) -> (Result_5);
+  set_prepaid_fee_rate: (rate: nat64) -> (Result_5);
+  set_proof_guard: (settings: ProofGuardSettings) -> (Result_4);
+  set_protocol_fee: (config: ProtocolFeeConfig) -> (Result_3);
+  set_tree_frontier: (enabled: bool) -> (Result_2);
+  set_tree_oracle: (oracle: opt principal) -> (Result_2);
+  shield: (args: DepositArgs) -> (MutationResult);
+  status: () -> (LedgerStatus) query;
+  storage_status: () -> (StorageStatus) query;
+  tree_frontier_status: () ->
+   (record {
+      enabled: bool;
+      tree_oracle: opt principal;
+    }) query;
+  validate_dao_resume_prepaid: () -> (variant {
+                                        Err: text;
+                                        Ok: text;
+                                      });
+  validate_dao_resume_shield: () -> (variant {
+                                       Err: text;
+                                       Ok: text;
+                                     });
+  validate_dao_resume_unshield: () -> (variant {
+                                         Err: text;
+                                         Ok: text;
+                                       });
+  validate_dao_set_proof_guard: (settings: ProofGuardSettings) ->
+   (variant {
+      Err: text;
+      Ok: text;
+    });
+  validate_dao_set_protocol_fee: (config: ProtocolFeeConfig) ->
+   (variant {
+      Err: text;
+      Ok: text;
+    });
+  validate_stable_state: () -> (Result_1) query;
+  validate_stable_state_range: (from64: nat64, count64: nat64,
+   expected_parent: opt blob) -> (Result) query;
+  verifying_key_anchor: () ->
+   (record {
+      certified: bool;
+      deposit_vk_hex: text;
+      digest: blob;
+      epoch: nat64;
+      frozen: bool;
+      transfer_vk_hex: text;
+    }) query;
+}

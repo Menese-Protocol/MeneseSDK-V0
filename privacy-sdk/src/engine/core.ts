@@ -21,6 +21,7 @@ import { envelopeContext, decoyFor } from "../zk/envelope.js";
 import { loadKeyset } from "../zk/keyset.js";
 import { defaultKeysetStore } from "../zk/keysetCache.js";
 import { createScanPool } from "../zk/claimScan.js";
+import { createLogCopy } from "../zk/logCopy.js";
 import initProver, * as proverMain from "../zk/prover-pkg/pool_prover_wasm.js";
 import { planAction, TOP_UP_E8S, type Kind, type Plan } from "./plan";
 import type { Activity, Fees, IncomingPayment, OnProgress, PendingSent, Progress, Quote, Receipt, ReceivedPayment, SendOptions, SendResult, StepId } from "../types";
@@ -126,10 +127,11 @@ export class PrivateEngine {
   private nextId = 0;
   private onProved: (() => void) | null = null;
   private onApproved: (() => void) | null = null;
+  /// the note log as the engine needs it (logCopy.js): the spent set and the tree, from the account's birthday
+  private log: any = null;
   private spent = new Set<string>();
   /// nullifier → log position of output 1 of the transfer that spent it
   private spentAt = new Map<string, number>();
-  private spentCursor = 0;
   private receivedNotes: ReceivedNote[] = [];
   /// claimable payments to this account whose parts are spent: who spent them (by reference)
   private settled = new Map<string, { status: "paid" | "takenBack"; sweep: { position: number; rcm: string; v: bigint } | null }>();
@@ -193,6 +195,18 @@ export class PrivateEngine {
       prove_transfer: (_pk: Uint8Array, witness: string) => prove("prove_transfer", [witness]),
     };
     this.actors = await ic.actorsFor(this.identity);
+    const prover = this.wasm;
+    this.log = createLogCopy({
+      ledger: ic.anonymousLedger,
+      checkpoint: ic.noteTreeCheckpoint,
+      // how a pool checkpoint is checked before the copy starts at it: the root it gives with the leaves
+      // after it must be the one the chain records
+      rootFrom: ({ start, leaves }: { start: { filled: string[]; next_index: number }; leaves: string[] }) =>
+        prover.tree_root_from(JSON.stringify({ filled: start.filled, next_index: start.next_index }), JSON.stringify(leaves)),
+    });
+    this.spent = this.log.spent;
+    this.spentAt = this.log.spentAt;
+    this.actors.log = this.log;
     // report the moment the ledger allowance is in place (make private: prove → approve → submit)
     const token = this.actors.token;
     this.actors.token = new Proxy(token, {
@@ -226,18 +240,14 @@ export class PrivateEngine {
   /// Spent nullifiers, built locally from the public log (no per-note queries, which would tell the
   /// node providers which notes this account owns). The log is append-only: only the tail is read each time.
   private async spentSet(): Promise<Set<string>> {
-    const total = Number((await this.actors.ledger.status()).log_length);
-    if (total > this.spentCursor) {
-      const tail = await W.readNotes(this.actors, { from: this.spentCursor, to: total });
-      for (const rec of tail) {
-        for (const nf of rec.nullifiers) {
-          this.spent.add(nf);
-          if (!this.spentAt.has(nf)) this.spentAt.set(nf, rec.position); // output 1 comes first
-        }
-      }
-      this.spentCursor = total;
-    }
-    return this.spent;
+    await this.log.sync();
+    return this.log.spent;
+  }
+
+  /// The first note position the engine's copy of the note log holds for proofs: 0 when it holds the
+  /// whole log (or before the first sync), else the pool's tree checkpoint it starts at.
+  get logStart(): number {
+    return this.log?.origin ?? 0;
   }
 
   moveOutFee(amount: bigint): bigint {
@@ -253,6 +263,9 @@ export class PrivateEngine {
     ]);
     this.notes = scan.notes;
     this.receivedNotes = scan.received;
+    // The copy of the log starts at the account's birthday, where the note scan reads from: every note
+    // the account owns is at or after it, and so is every spend of one.
+    await this.log.cover(scan.birthday);
     const spent = await this.spentSet();
     // made once, even when two syncs start together
     this.scanPoolReady ??= (async () => {
@@ -276,6 +289,10 @@ export class PrivateEngine {
       onProgress: onScan ?? null,
     });
     this.claimsCursor = fresh.cursor;
+    // A payment below the copy's start (sent before the account's birthday) needs every block from it on
+    // for its spent flag and its proof. The copy is lowered to the first page, not to the payment's page:
+    // the scan read every envelope, and a read from that page would point at it.
+    if ([...this.claimsFound, ...fresh.claims].some((c: any) => c.position < this.log.origin)) await this.log.cover(0);
     // earlier finds stay known; their spent flags are refreshed against the current spent set
     const byNote = new Map<string, any>();
     for (const c of [...this.claimsFound, ...fresh.claims]) byNote.set(c.note.cm, { ...c, spent: spent.has(this.wasm.note_nullifier_hex(c.nk, c.note.rho)) });
@@ -588,8 +605,8 @@ export class PrivateEngine {
         // a transfer appends its two outputs in one message: the payment note is output 1, and the
         // ledger's reply counts both; the position is checked against the log, not assumed
         const position = Number(res.note_count) - 2;
-        const leaves = await W.leavesInOrder(this.actors);
-        if (leaves[position] !== tx.cm_out1_hex) throw new Error("The payment went through, but the ledger's log does not show it where expected. Sync and look for it in your history.");
+        await this.log.sync();
+        if (this.log.leafAt(position) !== tx.cm_out1_hex) throw new Error("The payment went through, but the ledger's log does not show it where expected. Sync and look for it in your history.");
         return { claimable: false, reference: C.formatNoteReference(position) };
       }
       // claimable: part 1 = amount + the recipient's claim fee; part 2 = 0, spending part 1's change

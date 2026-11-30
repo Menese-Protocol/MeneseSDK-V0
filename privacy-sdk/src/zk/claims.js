@@ -232,11 +232,22 @@ async function notesByPosition(anon) {
   return new Map((await readNotes({ ledger: anon })).map((b) => [b.position, b]));
 }
 
+/// The blocks at `positions` and around them, by position. With the engine's copy of the log
+/// (logCopy.js) they come from it, brought to the tip; a position below the copy's start lowers it to
+/// the first page, never to that position's page (a read starting there would point at the note).
+/// Without a copy, the whole log is read.
+async function blocksFor(log, anon, positions) {
+  if (!log) return notesByPosition(anon);
+  if (positions.some((p) => p < log.origin)) await log.cover(0);
+  else await log.sync();
+  return { get: (position) => log.blockAt(position) };
+}
+
 /// Rebuild opened envelopes into spendable notes, each checked against the public log.
-async function rebuild(anon, wasm, opened, spent) {
+async function rebuild(anon, wasm, opened, spent, log = null) {
   const found = [];
   if (opened.length === 0) return found;
-  const blocks = await notesByPosition(anon);
+  const blocks = await blocksFor(log, anon, opened.map(({ r }) => Number(r.note_position)));
   for (const { p, r } of opened) {
     const position = Number(r.note_position);
     const block = blocks.get(position);
@@ -280,7 +291,7 @@ export async function scanClaims(actors, wasm, vetKey, { from = 0, pageSize = 50
     done += page.records.length;
     if (onProgress) onProgress(done, total - from);
   }
-  return { claims: await rebuild(anon, wasm, opened, spent), cursor: total };
+  return { claims: await rebuild(anon, wasm, opened, spent, actors.log ?? null), cursor: total };
 }
 
 /// Find a payment by its reference: read the page(s) of 100 envelopes holding the referenced
@@ -303,7 +314,7 @@ export async function claimsByReference(actors, wasm, vetKey, reference, { spent
     if (p) opened.push({ p, r });
   }
   if (opened.length === 0) return { error: "reference-not-found" };
-  return { claims: await rebuild(anon, wasm, opened, spent) };
+  return { claims: await rebuild(anon, wasm, opened, spent, actors.log ?? null) };
 }
 
 /// Group found claims by one-time key into payments; a payment is claimable once all its parts are
@@ -362,7 +373,8 @@ export async function pendingFromMemos(actors, wasm, owned, spent = new Set(), s
   const notes = [];
   const memos = owned.filter((change) => change.claim && change.claim.kind === "claimable");
   if (memos.length === 0) return [];
-  const blocks = await notesByPosition(await anonymousLedger());
+  // the memos are this account's own change notes, so every block they name is at or after its birthday
+  const blocks = await blocksFor(actors.log ?? null, await anonymousLedger(), memos.map((change) => change.position - 1));
   const seen = new Set();
   const add = (n) => {
     const key = `${n.otkNk}:${n.part}`;

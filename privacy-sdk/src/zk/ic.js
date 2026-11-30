@@ -88,6 +88,25 @@ export async function anonymousLedger() {
   return poolActor(agent, CANISTERS.zk_ledger);
 }
 
+// The one method the client calls on a pool that keeps tree checkpoints, as the pool publishes it:
+// `note_tree_checkpoint: (page: nat64) -> (opt TreeState) query`.
+export const checkpointIdl = ({ IDL }) => {
+  const TreeState = IDL.Record({ filled: IDL.Vec(IDL.Text), next_index: IDL.Nat64, root: IDL.Text });
+  return IDL.Service({ note_tree_checkpoint: IDL.Func([IDL.Nat64], [IDL.Opt(TreeState)], ["query"]) });
+};
+
+/// The pool's tree checkpoint at or below a page of its note log ({ filled, root, next_index }), read
+/// with no identity; null when there is none. A pool that keeps no checkpoints refuses the method, and
+/// that is an error here.
+export async function noteTreeCheckpoint(page) {
+  const agent = await agentFor(new AnonymousIdentity());
+  const pool = Actor.createActor(checkpointIdl, { agent, canisterId: CANISTERS.zk_ledger });
+  const [c] = await pool.note_tree_checkpoint(BigInt(page));
+  if (c === undefined) return null;
+  const next = Number(c.next_index);
+  return Number.isSafeInteger(next) ? { filled: c.filled, root: c.root, next_index: next } : null;
+}
+
 /// Read-only directory actor with no identity: an address lookup made this way does not tell the
 /// network who is about to pay whom.
 export async function anonymousDirectory() {

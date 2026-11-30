@@ -283,6 +283,11 @@ export async function readNotes(actors, { from = 0, to = null } = {}) {
 // few pages. A wrong cache fails closed: the ledger refuses a proof whose anchor it never had.
 const leafCache = { ledger: null, leaves: [], filling: null };
 export async function leavesInOrder(actors) {
+  // an open engine's copy of the log (logCopy.js), held from the first page (every leaf) and brought to the tip
+  if (actors.log) {
+    await actors.log.cover(0);
+    return actors.log.tree().leaves;
+  }
   const total = Number((await actors.ledger.status()).log_length);
   if (leafCache.ledger !== CANISTERS.zk_ledger) {
     leafCache.ledger = CANISTERS.zk_ledger;
@@ -303,6 +308,31 @@ export async function leavesInOrder(actors) {
   }
   return leafCache.leaves.slice(0, total);
 }
+
+/// The tree a spend is proven against, and each input's position in it. With the engine's copy of the
+/// log (logCopy.js) the tree starts at the copy's checkpoint and the prover is given only the leaves
+/// after it. A note below that start lowers the copy to the first page (the whole log, which shows
+/// nothing about the note); without a copy, every leaf is read.
+export async function spendTree(actors, commitments) {
+  const read = async () => {
+    if (!actors.log) return { start: null, leaves: await leavesInOrder(actors) };
+    await actors.log.sync();
+    return actors.log.tree();
+  };
+  let tree = await read();
+  let found = commitments.map((cm) => tree.leaves.indexOf(cm));
+  if (found.some((i) => i < 0) && actors.log && tree.start !== null) {
+    await actors.log.cover(0);
+    tree = actors.log.tree();
+    found = commitments.map((cm) => tree.leaves.indexOf(cm));
+  }
+  if (found.some((i) => i < 0)) throw new Error("input note not found in public log");
+  const from = tree.start === null ? 0 : tree.start.next_index;
+  return { ...tree, positions: found.map((i) => from + i) };
+}
+
+/// The checkpoint as the prover takes it (`start` of a transfer witness): its frontier and note count.
+const witnessStart = (start) => (start === null ? null : { filled: start.filled, next_index: start.next_index });
 
 // An account's birthday is the ledger log length at account creation — a note created before the
 // account existed cannot be its own, so first sync scans [birthday, tip] instead of from genesis.
@@ -755,15 +785,15 @@ export async function privateTransferEx(actors, wasm, keys, { inputs, outputs, f
     const { dpk, pool } = await envelopeContext(actors);
     ({ envelope, bindingHex } = await decoyFor(dpk, pool));
   }
-  const leaves = await leavesInOrder(actors);
-  const idx = inputs.map((i) => leaves.indexOf(i.note.cm));
-  if (idx.some((i) => i < 0)) throw new Error("input note not found in public log");
+  const tree = await spendTree(actors, inputs.map((i) => i.note.cm));
+  const idx = tree.positions;
   const total = inputs[0].note.v + inputs[1].note.v;
   const out = outputs[0].v + outputs[1].v;
   if (total !== out + fee) throw new Error(`value does not balance: in ${total} != out ${out} + fee ${fee}`);
 
   const witness = {
-    leaves,
+    start: witnessStart(tree.start),
+    leaves: tree.leaves,
     in1: { v: Number(inputs[0].note.v), nk: inputs[0].nk, rho: inputs[0].note.rho, rcm: inputs[0].note.rcm, index: idx[0] },
     in2: { v: Number(inputs[1].note.v), nk: inputs[1].nk, rho: inputs[1].note.rho, rcm: inputs[1].note.rcm, index: idx[1] },
     out1: { v: Number(outputs[0].v), pk: outputs[0].pk, rcm: outputs[0].rcm },
@@ -828,9 +858,9 @@ export async function privateTransfer(actors, wasm, keys, account, inNotes, reci
 
 // ---- unshield: bind the exact public ICRC account inside the proof, then pay it atomically ----
 export async function unshield(actors, wasm, keys, account, inNotes, outE8s) {
-  const leaves = await leavesInOrder(actors);
   const in1 = inNotes[0], in2 = inNotes[1];
-  const idx1 = leaves.indexOf(in1.cm), idx2 = leaves.indexOf(in2.cm);
+  const tree = await spendTree(actors, [in1.cm, in2.cm]);
+  const [idx1, idx2] = tree.positions;
   const total = in1.v + in2.v;
   const out = outE8s;
   // The ledger requires its network fee plus the protocol's unshield share for this amount
@@ -845,7 +875,8 @@ export async function unshield(actors, wasm, keys, account, inNotes, outE8s) {
   const out1rcm = wasm.random_field();
   const out2rcm = wasm.random_field();
   const witness = {
-    leaves,
+    start: witnessStart(tree.start),
+    leaves: tree.leaves,
     in1: { v: Number(in1.v), nk: account.nk, rho: in1.rho, rcm: in1.rcm, index: idx1 },
     in2: { v: Number(in2.v), nk: account.nk, rho: in2.rho, rcm: in2.rcm, index: idx2 },
     out1: { v: 0, pk: account.pk, rcm: out1rcm },

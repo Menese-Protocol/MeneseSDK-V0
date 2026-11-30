@@ -9,7 +9,9 @@
 //   1. Both interfaces, one build: open, sync, deposit, private send, claimable send and claim, receipt
 //      checks, withdrawal, with exact balances and the pool's books after each step; on the live module,
 //      then on H in the same sessions. With POOL_RECEIVE_WASM, the steps run a third time on the later
-//      receive release.
+//      receive release; with POOL_CHECKPOINTS_WASM as well, a fourth time on the tree checkpoint release,
+//      then an account made after the pool's first checkpoint sends from its first device and from a
+//      second device whose copy of the note log starts at the checkpoint.
 //   2. The control: the released SDK passes on the live module and fails at sync on H with the decode error.
 //   3. An unknown interface: a pool that publishes one is refused before any call that moves value.
 //   4. Work: with the gate's difficulty raised, deposit, private send and withdrawal carry work and are
@@ -20,6 +22,8 @@
 //   POOL_LIVE_WASM     the ICP pool's module before H (.wasm, sha256 df8453a9…)
 //   POOL_H_WASM        H for the ICP pool (.wasm.gz, sha256 96eaf303…)
 //   POOL_RECEIVE_WASM  optional: the receive release for the ICP pool (.wasm.gz, sha256 01691ae5…)
+//   POOL_CHECKPOINTS_WASM  optional, with POOL_RECEIVE_WASM: the tree checkpoint release for the ICP pool
+//                      (.wasm.gz, sha256 c90ee206…)
 //   DIRECTORY_WASM     the shielded directory (.wasm, sha256 b052e46a…)
 //   TREE_ORACLE_WASM, TREE_ORACLE_SHA256   the tree oracle of the shielded-ledger release
 //   KEYS               the proving keyset (transfer_vk.hex, deposit_vk.hex, the proving keys)
@@ -30,7 +34,8 @@
 //                      stop it at PIC_DANGER
 //
 //   node --import tsx test/pocketic/acceptance.mts
-import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync, appendFileSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, existsSync, rmSync, appendFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { createHash, randomBytes } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
@@ -118,6 +123,8 @@ const moduleBytes = (k: string, path: string, want: string) => {
 const LIVE_WASM = moduleBytes("pool, live module", env("POOL_LIVE_WASM")!, "df8453a91cda7dc894024219ecfcabdbc1dc6660b37138d551eca4a24e52be6e");
 const H_WASM = moduleBytes("pool, H", env("POOL_H_WASM")!, "96eaf303ad2eefb3ddee0c0eabeadf2a49af6ddcf00688ca351f0af4d6d6252e");
 const RECEIVE_WASM = env("POOL_RECEIVE_WASM", true) ? moduleBytes("pool, receive release", env("POOL_RECEIVE_WASM")!, "01691ae556383f03f0a664cc1be850536f6bac64fa42f64a22677051b97c904a") : null;
+const CHECKPOINTS_WASM = env("POOL_CHECKPOINTS_WASM", true) ? moduleBytes("pool, tree checkpoint release", env("POOL_CHECKPOINTS_WASM")!, "c90ee2069df11d1749dfb66607d28a69c24cedf03976c147747ea1d7e6412f50") : null;
+if (CHECKPOINTS_WASM && !RECEIVE_WASM) throw new Error("POOL_CHECKPOINTS_WASM is applied after the receive release: give POOL_RECEIVE_WASM as well");
 const DIRECTORY_WASM = moduleBytes("directory", env("DIRECTORY_WASM")!, "b052e46a1c54043a985e4f92352f04684f123622ad86232764d4ae4a9c4f0771");
 const ORACLE_WASM = moduleBytes("tree oracle", env("TREE_ORACLE_WASM")!, env("TREE_ORACLE_SHA256")!);
 const KEYS = env("KEYS")!;
@@ -563,6 +570,73 @@ try {
     await steps("receive release, the same sessions", alice, bob, erin, receiveIdl, { deposit: 50_000_000n, direct: 5_000_000n, claimable: 6_000_000n, out: 5_000_000n }, false);
     check((await kindNow()) === sdkPool.HARDENING, "the receive release is spoken with the hardening bindings");
     erin.engine.close();
+
+    // ---- the tree checkpoint release, if given ----
+    if (CHECKPOINTS_WASM) {
+      const { idlFactory: checkpointsIdl } = await import(pathToFileURL(join(SDK_ROOT, "test/fixtures/pool-checkpoints.did.js")).href);
+      const tip = Number((await reads(receiveIdl).status()).log_length);
+      await upgrade(P, CHECKPOINTS_WASM, "the tree checkpoint release (c90ee206)");
+      const cp = reads(checkpointsIdl);
+      check((await cp.note_tree_checkpoint(0n)).length === 0 && (await cp.note_tree_checkpoint(1_000_000n)).length === 0, "tree checkpoints: none before the first commit after the upgrade");
+      const gina = await party("C4 (claims, tree checkpoints)", 0n);
+      await steps("tree checkpoints, the same sessions", alice, bob, gina, checkpointsIdl, { deposit: 40_000_000n, direct: 4_000_000n, claimable: 5_000_000n, out: 4_000_000n }, false);
+      check((await kindNow()) === sdkPool.HARDENING, "the tree checkpoint release is spoken with the hardening bindings");
+      gina.engine.close();
+      // the first commit after the upgrade (the steps' deposit) left page 0's checkpoint: its tree, checked
+      // here with the package's own prover against the root the chain recorded after its last note
+      const [c] = await cp.note_tree_checkpoint(0n);
+      check(c !== undefined && Number(c.next_index) > tip && c.filled.length === 64, `tree checkpoints: page 0 holds the tree after the first commit (${c ? c.next_index : "none"} notes; the upgrade was at ${tip})`);
+      const st = await cp.status();
+      const prover = await import(pathToFileURL(join(SRC, "zk/prover-pkg/pool_prover_wasm.js")).href);
+      prover.initSync({ module: readFileSync(join(SRC, "zk/prover-pkg/pool_prover_wasm_bg.wasm")) });
+      const notesAt = async (from: number, to: number) => {
+        const r = await cp.icrc3_get_blocks([{ start: BigInt(from), length: BigInt(to - from) }]);
+        return r.blocks.map((b: any) => Object.fromEntries(b.block.Map));
+      };
+      const hex = (v: any) => Buffer.from(v.Blob).toString("hex");
+      const after = await notesAt(Number(c.next_index), Number(st.log_length));
+      const [last] = await notesAt(Number(c.next_index) - 1, Number(c.next_index));
+      const start = JSON.stringify({ filled: c.filled, next_index: Number(c.next_index) });
+      check(c.root === hex(last.note_root_after) && prover.tree_root_from(start, "[]") === c.root, "tree checkpoints: the checkpoint's own root is the chain's after its last note, and its frontier gives it");
+      check(prover.tree_root_from(start, JSON.stringify(after.map((b: any) => hex(b.commitment)))) === st.tree_state[0].root, `tree checkpoints: its frontier and the ${after.length} notes after it give the pool's current root`);
+      // an account made after the checkpoint: its copy of the log starts there, and its sends are proven from it
+      check(alice.engine.logStart === 0, `tree checkpoints: an account older than every checkpoint holds the whole log (log start ${alice.engine.logStart})`);
+      const hana = await party("F (made after the checkpoint)", 80_000_000n);
+      await hana.engine.open();
+      const h0 = await snap(hana);
+      // its first sync has no birthday yet (the directory holds none): it reads the whole log, then records
+      // its birthday, the tip it scanned to
+      check(hana.engine.logStart === 0, `tree checkpoints: a new account's first device, with no birthday yet, holds the whole log (log start ${hana.engine.logStart})`);
+      await hana.engine.makePrivate(30_000_000n, nothing);
+      const h1 = await snap(hana);
+      // a first deposit adds its 1-unit second note
+      check(h1.private - h0.private === 30_000_001n, `tree checkpoints: the new account's deposit: private +${h1.private - h0.private} (30000000 and the first deposit's 1-unit note)`);
+      // a direct send; a "prepare" step tops a one-note balance up from the public balance (1 unit, two ledger fees)
+      const sendFrom = async (who: any, what: string) => {
+        const before = await snap(who);
+        const b0 = await snap(bob);
+        const q = await who.engine.quote("send", 3_000_000n, bob.principal);
+        const topUps = q.publicFeesE8s / (2n * LEDGER_FEE);
+        check(q.possible && !q.claimable && q.privateFeesE8s === SEND_FEE && q.publicFeesE8s === topUps * 2n * LEDGER_FEE, `tree checkpoints: ${what}: quoted direct, fee ${q.privateFeesE8s}, ${topUps} top-up(s)`);
+        const sent = await who.engine.sendPrivately(bob.principal, 3_000_000n, nothing);
+        const after = await snap(who);
+        const b1 = await snap(bob);
+        const spent = before.private - after.private;
+        check(!sent.claimable && spent === 3_000_000n + SEND_FEE - topUps && before.public - after.public === q.publicFeesE8s + topUps && b1.private - b0.private === 3_000_000n, `tree checkpoints: ${what}: a private send is accepted (sender private -${spent}, public -${before.public - after.public}; recipient +${b1.private - b0.private})`);
+      };
+      await sendFrom(hana, "the new account's first device (the whole log)");
+      // a second device of the same account, with nothing stored: its birthday comes from the directory,
+      // and its copy of the log starts at the checkpoint for it
+      const second = { ...hana, engine: sdk.createNodeEngine({ ...net }, hana.identity, { keysDir: KEYS, scanWorkers: 1, cacheDir: mkdtempSync(join(tmpdir(), "log-copy-")) }) };
+      await second.engine.open();
+      const s0 = await snap(second);
+      check(second.engine.logStart === Number(c.next_index) && s0.private === (await snap(hana)).private, `tree checkpoints: a second device with nothing stored starts at the checkpoint (log start ${second.engine.logStart}) and finds the same balance (${s0.private})`);
+      hana.engine.close();
+      await sendFrom(second, "the second device, from the checkpoint");
+      check(second.engine.logStart === Number(c.next_index), `tree checkpoints: the second device's send left its copy at the checkpoint (log start ${second.engine.logStart})`);
+      await books("tree checkpoints, after the new account's sends", checkpointsIdl);
+      second.engine.close();
+    }
   }
   for (const p of [alice, bob, carol, dave]) p.engine.close();
 

@@ -166,7 +166,7 @@ The script stages the sources at `/src` (set `PRIVACY_SDK_CANONICAL_SRC` to chan
 part of the hash) and prints:
 
 ```
-cbf5088fb928a2265c1bc1cf450ef1fab0cbce867dd15ba537ad5d6e43790e2d  src/zk/prover-pkg/pool_prover_wasm_bg.wasm
+69b377d56c8b4163f84464ca72b6cfb851957193901f71b01101ba3ea32cb37d  src/zk/prover-pkg/pool_prover_wasm_bg.wasm
 83d00feeca0ac3a3d8a5cf24c989de2ce1aae85582d83897d86ce12f44d86b98  src/zk/claim-scan-pkg/claim_scan_wasm_bg.wasm
 ```
 
@@ -188,6 +188,28 @@ npm run test:pocketic    # the real modules on PocketIC; see test/README.md for 
   public ICP, which the ICP ledger shows anyway.
 - Notes and activity stored in the browser are encrypted with a key derived from the user's vetKey.
 - The client refuses to prove against a ledger whose verifying keys are not frozen.
+
+## What a new device reads
+
+Proofs need the root of the note tree and the path of each note spent, and the spent set needs every
+nullifier. The client reads the note log whole for them, on purpose: asking for one position would tell
+whoever answers which note the client cares about.
+
+A pool on the tree checkpoint release (`note_tree_checkpoint`: the tree's frontier for each page of 512
+notes) lets the engine start its copy of the log at the account's birthday instead of at the first page.
+The note scan already reads from the birthday, and every note the account owns, and every spend of one,
+is at or after it. The engine takes the pool's checkpoint whose tree holds at most that many notes, reads
+from that checkpoint's page to the tip, and proves from the checkpoint and the leaves after it
+(`src/zk/logCopy.js`). It uses a checkpoint only when the root that checkpoint gives with those leaves
+equals the root the chain's latest block records; otherwise, or on a pool without checkpoints, it reads
+the whole log.
+
+- An account's first device has no birthday yet (the directory holds none until its first scan), so it
+  reads the whole log; a later device recovers the birthday and starts at the checkpoint for it.
+- A claimable payment sent before the account's birthday lowers the copy to the first page, not to the
+  payment's page: the claim search reads every envelope, and a read starting at the payment's page
+  would point at it.
+- `engine.logStart` is the first note position the copy holds for proofs: 0 for the whole log.
 
 ## License
 

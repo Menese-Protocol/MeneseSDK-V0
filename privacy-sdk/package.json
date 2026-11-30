@@ -1,6 +1,6 @@
 {
   "name": "menese-privacy-sdk-tests",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
   "description": "The Privacy SDK's dependencies (as the README lists them) and its test tools. Apps copy src/ and install the dependencies; this file is for running the SDK's own tests.",

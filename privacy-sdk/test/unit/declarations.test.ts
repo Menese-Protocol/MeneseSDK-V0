@@ -10,6 +10,9 @@ import receiveDid from "../fixtures/pool-receive.did?raw";
 import { idlFactory as liveIdl } from "../../src/zk/declarations/zk_ledger.did.js";
 import { idlFactory as hardeningIdl } from "../../src/zk/declarations/zk_ledger_h.did.js";
 import { idlFactory as receiveIdl } from "../fixtures/pool-receive.did.js";
+import checkpointsDid from "../fixtures/pool-checkpoints.did?raw";
+import { idlFactory as checkpointsIdl } from "../fixtures/pool-checkpoints.did.js";
+import { checkpointIdl } from "../../src/zk/ic.js";
 import { idlFactory as publishedLiveIdl } from "../fixtures/pool-live.did.js";
 import { classifyCandid, HARDENING } from "../../src/zk/poolInterface.js";
 
@@ -97,5 +100,20 @@ describe("the receive release (MPV proposals 12 and 13: ICP pool module .wasm.gz
     expect(Object.keys(receive).filter((m) => !(m in hardening)).sort()).toEqual(["claim_receive", "receive_account", "receive_status", "resume_receive"]);
     const receiveNames = [...receiveDid.matchAll(/^\s{2}([a-z_0-9]+):/gm)].map((m) => m[1]).sort();
     expect(Object.keys(receive).sort()).toEqual(receiveNames);
+  });
+});
+
+describe("the tree checkpoint release (ICP pool module .wasm.gz c90ee206…)", () => {
+  it("is classified as the hardening interface", () => expect(classifyCandid(checkpointsDid)).toBe(HARDENING));
+  it("publishes every method of the receive release with the same type, and adds note_tree_checkpoint", () => {
+    const receive = methods(receiveIdl);
+    const checkpoints = methods(checkpointsIdl);
+    for (const m of Object.keys(receive)) expect(checkpoints[m], m).toBe(receive[m]);
+    expect(Object.keys(checkpoints).filter((m) => !(m in receive))).toEqual(["note_tree_checkpoint"]);
+    const names = [...checkpointsDid.matchAll(/^\s{2}([a-z_0-9]+):/gm)].map((m) => m[1]).sort();
+    expect(Object.keys(checkpoints).sort()).toEqual(names);
+  });
+  it("the client's binding of note_tree_checkpoint is the type the release publishes", () => {
+    expect(methods(checkpointIdl).note_tree_checkpoint).toBe(methods(checkpointsIdl).note_tree_checkpoint);
   });
 });

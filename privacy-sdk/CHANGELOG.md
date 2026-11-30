@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.2.0
+
+Works with the pools' tree checkpoint release (MPV proposals 18 and 19), and with every release before
+it. Nothing changes for an app on 1.1.0: it reads the whole note log as before.
+
+- **A new device reads the note log from the account's birthday.** The engine keeps one copy of the
+  pool's note log (`src/zk/logCopy.js`): the spent set, the tree every proof needs and the blocks
+  behind claimable payments. On a pool that keeps tree checkpoints it starts at the checkpoint for the
+  account's birthday and reads from that page on, instead of from the first page. A checkpoint is used
+  only when the root it gives with the leaves after it equals the root the chain's last block records;
+  otherwise the whole log is read. See "What a new device reads" in `README.md`.
+- **Spends are proven from the checkpoint** and the leaves after it (`spendTree` in
+  `src/zk/wallet.js`), at the notes' absolute positions. A note below the copy's start lowers it to the
+  first page.
+- **Claimable payments** found below the copy's start lower it to the first page, never to the
+  payment's page. The blocks behind found payments and the account's own unclaimed sends come from the
+  copy instead of a second read of the whole log.
+- `noteTreeCheckpoint` in `src/zk/ic.js`: one anonymous query through a one-method binding, checked
+  equal to the type the release publishes (`test/fixtures/pool-checkpoints.did`).
+- `engine.logStart`: the first note position the copy holds for proofs.
+- **The prover** is rebuilt from the ledger source with `start` in the transfer witness and
+  `tree_root_from`: `69b377d5…` (`README.md`, "Rebuild the wasm yourself"). The claim scanner is
+  unchanged.
+
 ## 1.1.0
 
 Works with the shielded ledger's hardening release (MPV proposals 8 and 9) and its receive release
