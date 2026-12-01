@@ -14,6 +14,7 @@ import { Principal } from "@dfinity/principal";
 import { hexToBytes, bytesToHex, anonymousLedger } from "./ic.js";
 import { privateTransferEx, readNotes, openEnvelope, newPayment, orderIdBytes, boundOrderId, ZERO_FIELD } from "./wallet.js";
 import { CLAIM_PAYLOAD_LEN, concat, sealClaim, claimBinding } from "./envelope.js";
+import { CANISTERS, HOST } from "./config.js";
 
 export { CLAIM_PAYLOAD_LEN, CLAIM_ENVELOPE_LEN, sealClaim, decoyEnvelope, claimBinding, decoyFor } from "./envelope.js";
 const PAYLOAD_VERSION = 1;
@@ -250,7 +251,7 @@ async function rebuild(anon, wasm, opened, spent, log = null) {
   const blocks = await blocksFor(log, anon, opened.map(({ r }) => Number(r.note_position)));
   for (const { p, r } of opened) {
     const position = Number(r.note_position);
-    const block = blocks.get(position);
+    const block = await blocks.get(position); // the copy may read it back from the device
     if (!block) continue;
     const rho = block.nullifiers[0]; // output_1's rho is the transfer's first nullifier
     const pk = wasm.shielded_address(p.otkNk);
@@ -272,26 +273,128 @@ async function rebuild(anon, wasm, opened, spent, log = null) {
 /// native speed across the device's cores; without one it runs here in JavaScript. Either way
 /// every match is decrypted in full by @dfinity/vetkeys before it is used.
 export async function scanClaims(actors, wasm, vetKey, { from = 0, pageSize = 500, spent = new Set(), onProgress = null, scanner = null } = {}) {
+  const found = await findClaims(actors, vetKey, { from, pageSize, onProgress, scanner });
+  return { claims: await rebuildClaims(actors, wasm, found.opened, spent), cursor: found.cursor };
+}
+
+/// The claim log changed under what this device read before (shorter, or a different envelope where one
+/// was read): what was saved is dropped and the search starts again from the first envelope.
+export class ClaimLogChanged extends Error {}
+
+// Claim pages read at once.
+const CLAIM_READS_AT_ONCE = 8;
+const envelopeHash = (envelope) => bytesToHex(nacl.hash(envelope).slice(0, 32));
+
+/// The search half of scanClaims: the envelopes [from, total) that open with this vetKey, as
+/// { opened, cursor: total, lastHash } (lastHash: of envelope total - 1, for `check` next time; null when
+/// nothing new was read and no `check` was given). The log is
+/// read in pages of `pageSize` from the first envelope's page on (pages at fixed places, so a read names
+/// no position of this account's), several at a time, each searched as it arrives; the result is in the
+/// same order as reading newest first. `check` ({ index, hash }: an envelope read before) is compared
+/// where it is read; a different envelope there, or a log shorter than `from`, throws ClaimLogChanged.
+export async function findClaims(actors, vetKey, { from = 0, pageSize = 500, onProgress = null, scanner = null, check = null } = {}) {
   const anon = await anonymousLedger();
   const total = Number((await anon.claim_status()).total);
-  const opened = [];
+  if (total < from) throw new ClaimLogChanged("the claim log is shorter than the search saved on this device");
+  const low = check !== null && check.index < from ? check.index : from;
+  const starts = [];
+  // nothing new and nothing to check: no page to read
+  if (low < total) for (let s = Math.floor(low / pageSize) * pageSize; s < total; s += pageSize) starts.push(s);
+  const perPage = new Array(starts.length);
+  let lastHash = check !== null && total === from ? check.hash : null;
   let done = 0;
-  for (let end = total; end > from; end -= pageSize) {
-    const start = Math.max(from, end - pageSize);
-    const page = await anon.claim_envelopes(BigInt(start), BigInt(end - start));
-    const records = [...page.records].reverse();
+  const one = async (i) => {
+    const s = starts[i];
+    const page = await anon.claim_envelopes(BigInt(s), BigInt(Math.min(pageSize, total - s)));
+    if (check !== null) {
+      const at = page.records.find((r) => Number(r.index) === check.index);
+      if (at !== undefined && envelopeHash(new Uint8Array(at.envelope)) !== check.hash) throw new ClaimLogChanged("the claim log changed under the search saved on this device");
+    }
+    const last = page.records.find((r) => Number(r.index) === total - 1);
+    if (last !== undefined) lastHash = envelopeHash(new Uint8Array(last.envelope));
+    const records = page.records.filter((r) => Number(r.index) >= from).reverse();
     const tryAt = scanner
       ? await scanner.scan(records.map((r) => new Uint8Array(r.envelope)))
-      : records.map((_, i) => i);
-    for (const i of tryAt) {
-      const r = records[i];
+      : records.map((_, j) => j);
+    const opened = [];
+    for (const j of tryAt) {
+      const r = records[j];
       const p = openClaim(vetKey, new Uint8Array(r.envelope));
       if (p) opened.push({ p, r });
     }
-    done += page.records.length;
+    perPage[i] = opened;
+    done += records.length;
     if (onProgress) onProgress(done, total - from);
+  };
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(CLAIM_READS_AT_ONCE, starts.length) }, async () => {
+      while (next < starts.length) await one(next++);
+    }),
+  );
+  return { opened: perPage.reverse().flat(), cursor: total, lastHash };
+}
+
+/// The rebuild half of scanClaims: found envelopes as spendable notes, each checked against the public log.
+export async function rebuildClaims(actors, wasm, opened, spent = new Set()) {
+  const anon = await anonymousLedger();
+  return rebuild(anon, wasm, opened, spent, actors.log ?? null);
+}
+
+// ---- the search saved on this device ----
+// Where the payment search got to and what it found, sealed (XSalsa20-Poly1305) under the account's
+// cache key (auth.js: from the vetKey, as the note cache in wallet.js), one record per pool. Accounts
+// without vetKey custody save nothing. Bound to the pool and host, and to the last envelope read: a log
+// that is shorter, or holds another envelope there, drops it (ClaimLogChanged) and the search starts over.
+const CLAIMS_CACHE = "picp-claims-cache/v1";
+const claimsKey = () => `${CLAIMS_CACHE}/${CANISTERS.zk_ledger}`;
+const canSave = (account) => account.custody === "ii-vetkey" && account.cacheKey instanceof Uint8Array && account.cacheKey.length === 32;
+// Amounts and times are BigInts. They are written out by an explicit walk, not a JSON.stringify replacer:
+// a replacer sees a value only after its toJSON, and a page that adds BigInt.prototype.toJSON would
+// otherwise save them as plain strings.
+const encodeBig = (v) =>
+  typeof v === "bigint"
+    ? { $big: v.toString() }
+    : Array.isArray(v)
+      ? v.map(encodeBig)
+      : v !== null && typeof v === "object"
+        ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, encodeBig(x)]))
+        : v;
+const fromJson = (_k, v) => (v !== null && typeof v === "object" && typeof v.$big === "string" && Object.keys(v).length === 1 ? BigInt(v.$big) : v);
+
+export async function saveClaimsCache(actors, account, { cursor, claims, lastHash }, store) {
+  if (!canSave(account) || !store || (cursor > 0 && !lastHash)) return false;
+  const record = { canisterId: CANISTERS.zk_ledger, host: HOST, cursor, lastHash, claims };
+  const nonce = nacl.randomBytes(24);
+  const boxed = nacl.secretbox(new TextEncoder().encode(JSON.stringify(encodeBig(record))), nonce, account.cacheKey);
+  const blob = new Uint8Array(24 + boxed.length);
+  blob.set(nonce, 0);
+  blob.set(boxed, 24);
+  await store.set(claimsKey(), blob);
+  return true;
+}
+
+/// { cursor, claims, check } as saved, or null (nothing saved, another key, another pool or host, damaged).
+export async function loadClaimsCache(actors, account, store) {
+  if (!canSave(account) || !store) return null;
+  const blob = await store.get(claimsKey());
+  if (!blob || blob.length < 24 + 16) return null;
+  const opened = nacl.secretbox.open(blob.slice(24), blob.slice(0, 24), account.cacheKey);
+  if (!opened) return null;
+  let record;
+  try {
+    record = JSON.parse(new TextDecoder().decode(opened), fromJson);
+  } catch {
+    return null;
   }
-  return { claims: await rebuild(anon, wasm, opened, spent, actors.log ?? null), cursor: total };
+  if (record.canisterId !== CANISTERS.zk_ledger || record.host !== HOST) return null;
+  if (!Number.isSafeInteger(record.cursor) || record.cursor < 0 || !Array.isArray(record.claims)) return null;
+  if (record.cursor > 0 && typeof record.lastHash !== "string") return null;
+  return { cursor: record.cursor, claims: record.claims, check: record.cursor > 0 ? { index: record.cursor - 1, hash: record.lastHash } : null };
+}
+
+export async function forgetClaimsCache(actors, store) {
+  if (store) await store.delete(claimsKey());
 }
 
 /// Find a payment by its reference: read the page(s) of 100 envelopes holding the referenced
@@ -386,12 +489,13 @@ export async function pendingFromMemos(actors, wasm, owned, spent = new Set(), s
     const m = change.claim;
     if (senderNk && Array.isArray(m.w)) {
       const pk = wasm.shielded_address(m.otk_nk);
-      m.w.forEach((value, part) => {
-        if (seen.has(`${m.otk_nk}:${part}`)) return;
+      // in order, one at a time: the copy's blockAt answers asynchronously (it may read a record back from the device)
+      for (const [part, value] of m.w.entries()) {
+        if (seen.has(`${m.otk_nk}:${part}`)) continue;
         const v = BigInt(value);
         const box = claimNoteBox(m.otk_nk);
         for (let position = change.position - 2; position >= 0; position--) {
-          const b = blocks.get(position);
+          const b = await blocks.get(position);
           if (!b || !b.nullifiers.length) continue;
           const rho = b.nullifiers[0];
           // this client version seals the claim note to the one-time key's box key; earlier ones
@@ -403,9 +507,9 @@ export async function pendingFromMemos(actors, wasm, owned, spent = new Set(), s
           add({ otkNk: m.otk_nk, part, parts: m.parts, v, rcm, to: m.to, position, note: { v, rho, rcm, cm: b.commitment }, nk: m.otk_nk, spent: spent.has(nf) });
           break;
         }
-      });
+      }
     }
-    const block = blocks.get(change.position - 1);
+    const block = await blocks.get(change.position - 1);
     if (!block) continue;
     const rho = block.nullifiers[0];
     const pk = wasm.shielded_address(m.otk_nk);

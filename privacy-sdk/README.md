@@ -112,6 +112,7 @@ const engine = new PrivateEngine(
 
 await engine.open();              // derive this account's keys (vetKeys)
 await engine.enable();            // once per account: publish its private address
+const lastSeen = await engine.lastSeen(); // what this device saw last time, no network call (or null)
 const snapshot = await engine.sync();
 
 await engine.makePrivate(100_000_000n, onProgress);                  // 1 ICP in
@@ -210,6 +211,16 @@ the whole log.
   payment's page: the claim search reads every envelope, and a read starting at the payment's page
   would point at it.
 - `engine.logStart` is the first note position the copy holds for proofs: 0 for the whole log.
+
+## What a return visit reads
+
+For an account with vetKey custody, the engine keeps on the device, sealed under the account's cache key
+and bound to the pool and host: the notes found at the last sync, where the payment search got to and what
+it found, and its copy of the note log in full pages of 512 records. A return visit reads the last stored
+page again from the chain and uses the stored copy only if that page is the chain's; it then reads only
+the records after it. The payment search checks the last envelope it searched and reads only the envelopes
+after it. Anything that does not match is dropped and read again from the chain. Nothing is kept for an
+account with any other custody.
 
 ## License
 

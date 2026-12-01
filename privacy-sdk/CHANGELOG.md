@@ -1,5 +1,34 @@
 # Changelog
 
+## 1.3.0
+
+Works with every pool release 1.2.0 works with. Nothing changes for an app on 1.2.0 except that it is
+faster; `engine.lastSeen()` is new.
+
+- **The account's notes are found with the platform's own X25519.** Each note in the log takes one
+  X25519; `src/zk/x25519.js` does it with Web Crypto in batches where the platform has X25519, and with
+  tweetnacl where it has not. Every key Web Crypto refuses (low-order and non-canonical public keys) is
+  computed by tweetnacl, so each result is the one tweetnacl gives (`openEnvelopes` in
+  `src/zk/wallet.js`).
+- **The note log is read once per sync.** The note scan reads its records from the engine's copy of the
+  log, which the spent set and the proofs need anyway, instead of reading the same pages a second time.
+- **The payment search runs while the notes are read**, and reads its pages several at once
+  (`findClaims` in `src/zk/claims.js`). Only its last step, checking what it found against the note log
+  (`rebuildClaims`), waits for the notes.
+- **A return visit searches only new payments.** Where the payment search got to and what it found are
+  kept on the device, sealed under the account's cache key and bound to the pool and host. The next visit
+  checks the last envelope it searched (its hash) and searches only what came after; a claim log that
+  changed there is searched again from the first envelope.
+- **The copy of the note log is kept on the device** between visits for an account with vetKey custody,
+  sealed the same way: each full page of 512 records, and a compact form of it. A return visit reads its
+  last stored page again from the chain, uses the stored copy only if that page is the chain's, and reads
+  only what follows. Writes run in the background and never hold a read back. See "What a return visit
+  reads" in `README.md`.
+- **`engine.lastSeen()`**: the private balance this device saw at its last sync, read from what it saved,
+  with no network call; for showing while `sync()` runs. Nothing is spent or proven from it.
+- **The birthday is filed in the directory without holding the balance back.** A failed filing only
+  costs a later device a longer search.
+
 ## 1.2.0
 
 Works with the pools' tree checkpoint release (MPV proposals 18 and 19), and with every release before

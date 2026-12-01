@@ -16,7 +16,7 @@ import * as C from "../zk/claims.js";
 import * as A from "../zk/auth.js";
 import * as ic from "../zk/ic.js";
 import * as R from "../zk/receipt.js";
-import { configureZk } from "../zk/config.js";
+import { configureZk, CANISTERS, HOST } from "../zk/config.js";
 import { envelopeContext, decoyFor } from "../zk/envelope.js";
 import { loadKeyset } from "../zk/keyset.js";
 import { defaultKeysetStore } from "../zk/keysetCache.js";
@@ -203,6 +203,9 @@ export class PrivateEngine {
       // after it must be the one the chain records
       rootFrom: ({ start, leaves }: { start: { filled: string[]; next_index: number }; leaves: string[] }) =>
         prover.tree_root_from(JSON.stringify({ filled: start.filled, next_index: start.next_index }), JSON.stringify(leaves)),
+      // the copy is kept on the device (sealed under the account's cache key) once the account is known, so a
+      // return visit reads only what is new; an account that keeps nothing on the device holds it in memory
+      device: () => (this.account ? { account: this.account, store: this.storeOf(), ctx: { zkLedger: CANISTERS.zk_ledger, host: HOST } } : null),
     });
     this.spent = this.log.spent;
     this.spentAt = this.log.spentAt;
@@ -254,19 +257,37 @@ export class PrivateEngine {
     return this.fees.ledgerE8s + (amount * BigInt(this.fees.moveOutBps) + 9_999n) / 10_000n;
   }
 
-  /// Notes, public balance, claimable payments to this account, and this account's own unclaimed sends.
-  async sync(onScan?: (done: number, total: number) => void): Promise<Snapshot> {
-    const store = this.options.store !== undefined ? this.options.store : (globalThis as any).indexedDB ? W.indexedDbStore() : null;
-    const [scan, publicE8s] = await Promise.all([
-      W.syncWallet(this.actors, this.wasm, this.account, { store }),
-      W.tokenBalance(this.actors, this.actors.principal),
-    ]);
-    this.notes = scan.notes;
-    this.receivedNotes = scan.received;
-    // The copy of the log starts at the account's birthday, where the note scan reads from: every note
-    // the account owns is at or after it, and so is every spend of one.
-    await this.log.cover(scan.birthday);
-    const spent = await this.spentSet();
+  /// The device store notes and finds are kept in: the option, else IndexedDB where there is one, else none.
+  private storeOf() {
+    return this.options.store !== undefined ? this.options.store : (globalThis as any).indexedDB ? W.indexedDbStore() : null;
+  }
+
+  /// The private balance this device saw at its last sync, read from what it saved, with no network call;
+  /// null when nothing is saved. Only for showing while sync() runs: nothing is spent or proven from it.
+  async lastSeen(): Promise<bigint | null> {
+    if (!this.account) return null;
+    const saved = await W.peekCache(this.account, this.storeOf()).catch(() => null);
+    return saved ? saved.notes.reduce((t: bigint, n: any) => t + BigInt(n.v), 0n) : null;
+  }
+
+  private claimsLoaded = false;
+  private claimsLastHash: string | null = null;
+  private claimsCheck: { index: number; hash: string } | null = null;
+
+  /// The search half of the payment search (C.findClaims), from where this device got to. The first search
+  /// of a session starts from the search saved on this device (C.loadClaimsCache), checked where it was
+  /// left; a claim log that changed under it drops it, and the search starts again from the first envelope.
+  private async searchClaims(store: any, onScan?: (done: number, total: number) => void) {
+    if (!this.claimsLoaded) {
+      this.claimsLoaded = true;
+      const saved = await C.loadClaimsCache(this.actors, this.account, store).catch(() => null);
+      if (saved && saved.cursor > this.claimsCursor) {
+        this.claimsCursor = saved.cursor;
+        this.claimsFound = saved.claims;
+        this.claimsCheck = saved.check;
+        this.claimsLastHash = saved.check?.hash ?? null;
+      }
+    }
     // made once, even when two syncs start together
     this.scanPoolReady ??= (async () => {
       const scanWasm = this.options.scanWasm ?? (await (await fetch(new URL("../zk/claim-scan-pkg/claim_scan_wasm_bg.wasm", import.meta.url))).arrayBuffer());
@@ -282,12 +303,45 @@ export class PrivateEngine {
       throw e;
     });
     await this.scanPoolReady;
-    const fresh = await C.scanClaims(this.actors, this.wasm, this.account.vetKey, {
-      from: this.claimsCursor,
-      spent,
-      scanner: this.scanPool,
-      onProgress: onScan ?? null,
-    });
+    const run = (from: number, check: { index: number; hash: string } | null) =>
+      C.findClaims(this.actors, this.account.vetKey, { from, check, scanner: this.scanPool, onProgress: onScan ?? null });
+    let found;
+    try {
+      found = await run(this.claimsCursor, this.claimsCheck);
+    } catch (e) {
+      if (!(e instanceof C.ClaimLogChanged)) throw e;
+      this.claimsFound = [];
+      this.claimsCursor = 0;
+      this.claimsLastHash = null;
+      await C.forgetClaimsCache(this.actors, store).catch(() => undefined);
+      found = await run(0, null);
+    }
+    this.claimsCheck = null;
+    if (found.lastHash !== null) this.claimsLastHash = found.lastHash;
+    return found;
+  }
+
+  /// Notes, public balance, claimable payments to this account, and this account's own unclaimed sends.
+  async sync(onScan?: (done: number, total: number) => void): Promise<Snapshot> {
+    const store = this.storeOf();
+    // The payment search reads the claim log and tries the vetKey on it while the notes are read; only its
+    // last step (checking what it found against the note log) waits for the notes.
+    const claimSearch = this.searchClaims(store, onScan);
+    claimSearch.catch(() => undefined); // awaited below; a failure is thrown there
+    const [scan, publicE8s] = await Promise.all([
+      // the birthday is filed in the directory without holding the balance back (a failed filing only costs a
+      // later device a longer search)
+      W.syncWallet(this.actors, this.wasm, this.account, { store, publishInBackground: true }),
+      W.tokenBalance(this.actors, this.actors.principal),
+    ]);
+    this.notes = scan.notes;
+    this.receivedNotes = scan.received;
+    // The copy of the log starts at the account's birthday, where the note scan reads from: every note
+    // the account owns is at or after it, and so is every spend of one.
+    await this.log.cover(scan.birthday);
+    const spent = await this.spentSet();
+    const found = await claimSearch;
+    const fresh = { claims: await C.rebuildClaims(this.actors, this.wasm, found.opened, spent), cursor: found.cursor };
     this.claimsCursor = fresh.cursor;
     // A payment below the copy's start (sent before the account's birthday) needs every block from it on
     // for its spent flag and its proof. The copy is lowered to the first page, not to the payment's page:
@@ -297,6 +351,8 @@ export class PrivateEngine {
     const byNote = new Map<string, any>();
     for (const c of [...this.claimsFound, ...fresh.claims]) byNote.set(c.note.cm, { ...c, spent: spent.has(this.wasm.note_nullifier_hex(c.nk, c.note.rho)) });
     this.claimsFound = [...byNote.values()];
+    // where the search got to and what it found, kept on this device so the next visit searches only what is new
+    void C.saveClaimsCache(this.actors, this.account, { cursor: this.claimsCursor, claims: this.claimsFound, lastHash: this.claimsLastHash }, store).catch(() => undefined);
     const groups = C.groupPayments(this.claimsFound);
     const incoming: IncomingPayment[] = groups
       .filter((p: any) => p.complete && p.total > this.fees.sendE8s)

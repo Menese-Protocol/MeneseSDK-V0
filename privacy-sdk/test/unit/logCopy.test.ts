@@ -98,9 +98,9 @@ describe("the log copy from a tree checkpoint", () => {
     expect(log.leafAt(4 * P)).toBe(hex32("c", 4 * P));
     expect(log.leafAt(4 * P - 1)).toBeUndefined();
     // the blocks behind claimable payments come from the copy: the record as readNotes gives it
-    expect(log.blockAt(4 * P + 2)).toMatchObject({ position: 4 * P + 2, commitment: hex32("c", 4 * P + 2), nullifiers: [hex32("a", 4 * P + 2), hex32("b", 4 * P + 2)], ciphertext: "020102" });
-    expect(log.blockAt(4 * P - 1)).toBeUndefined();
-    expect(log.blockAt(state.length)).toBeUndefined();
+    expect(await log.blockAt(4 * P + 2)).toMatchObject({ position: 4 * P + 2, commitment: hex32("c", 4 * P + 2), nullifiers: [hex32("a", 4 * P + 2), hex32("b", 4 * P + 2)], ciphertext: "020102" });
+    expect(await log.blockAt(4 * P - 1)).toBeUndefined();
+    expect(await log.blockAt(state.length)).toBeUndefined();
   });
 
   it("a birthday before its page's first commit takes the checkpoint below (each query names a page the reads show)", async () => {

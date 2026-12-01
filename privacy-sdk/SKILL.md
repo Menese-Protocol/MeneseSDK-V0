@@ -230,6 +230,9 @@ engine.close();          // on sign-out: stops the workers
   separate "turn on" button is optional.
 - Call `sync()` after `open()` and before any `quote()`. Every action syncs again when it finishes.
   `sync(onScan)` reports `(done, total)` while it looks for claimable payments; show it on first sign-in.
+- `engine.lastSeen()` gives the private balance this device saw at its last sync, with no network call
+  (null when nothing is saved). Show it, marked as updating, while `sync()` runs; keep every action
+  locked until `sync()` returns. Nothing is spent or proven from it.
 
 `snapshot` (returned by `sync()`, also `engine.snapshot`):
 

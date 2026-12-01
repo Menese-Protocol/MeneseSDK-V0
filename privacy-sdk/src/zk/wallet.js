@@ -11,6 +11,7 @@ import nacl from "tweetnacl";
 import { envelopeContext, decoyFor } from "./envelope.js";
 import { hexToBytes, bytesToHex, anonymousDirectory, oneTimeLedger } from "./ic.js";
 import { sendWithWork } from "./proofWork.js";
+import { boxKeys } from "./x25519.js";
 import { CANISTERS, BASE, HOST, VIEW_TAG_ENABLED, VIEW_TAG_CUTOVER, BLOCKS_PER_PAGE, BIRTHDAY_RECOVERY_ENABLED } from "./config.js";
 import { Principal } from "@dfinity/principal";
 
@@ -186,28 +187,47 @@ export function sealNote(recipientEncPk, note /* {v, rho, rcm} */, { viewTag: wi
 export function openEnvelope(encSk, envelope) {
   if (envelope.length < 32 + 24 + 16) return null;
   try {
-    const ephPk = envelope.slice(0, 32);
-    const shared = nacl.box.before(ephPk, encSk);
-    // tagged layout (only if long enough to hold tag + a minimal box)
-    if (envelope.length >= 32 + VIEW_TAG_LEN + 24 + 16) {
-      const tag = envelope.slice(32, 32 + VIEW_TAG_LEN);
-      if (bytesEqual(tag, viewTag(shared))) {
-        const nonce = envelope.slice(32 + VIEW_TAG_LEN, 32 + VIEW_TAG_LEN + 24);
-        const boxed = envelope.slice(32 + VIEW_TAG_LEN + 24);
-        const opened = nacl.box.open.after(boxed, nonce, shared);
-        if (opened) return decodeNote(opened);
-        // tag matched but box failed (corrupt/forged): fall through to the legacy interpretation
-      }
-    }
-    // legacy layout
-    const nonce = envelope.slice(32, 56);
-    const boxed = envelope.slice(56);
-    const opened = nacl.box.open.after(boxed, nonce, shared);
-    if (!opened) return null;
-    return decodeNote(opened);
+    return openWith(nacl.box.before(envelope.slice(0, 32), encSk), envelope);
   } catch {
     return null;
   }
+}
+
+/// openEnvelope for many envelopes at once, each with exactly its result: the X25519 of each is done by
+/// the platform's Web Crypto in batches where it has X25519 (x25519.js boxKeys), else by tweetnacl.
+export async function openEnvelopes(encSk, envelopes) {
+  const long = envelopes.map((e) => e.length >= 32 + 24 + 16);
+  const keys = await boxKeys(envelopes.filter((_, i) => long[i]).map((e) => e.slice(0, 32)), encSk);
+  let k = 0;
+  return envelopes.map((e, i) => {
+    if (!long[i]) return null;
+    const shared = keys[k++];
+    try {
+      return openWith(shared, e);
+    } catch {
+      return null;
+    }
+  });
+}
+
+function openWith(shared, envelope) {
+  // tagged layout (only if long enough to hold tag + a minimal box)
+  if (envelope.length >= 32 + VIEW_TAG_LEN + 24 + 16) {
+    const tag = envelope.slice(32, 32 + VIEW_TAG_LEN);
+    if (bytesEqual(tag, viewTag(shared))) {
+      const nonce = envelope.slice(32 + VIEW_TAG_LEN, 32 + VIEW_TAG_LEN + 24);
+      const boxed = envelope.slice(32 + VIEW_TAG_LEN + 24);
+      const opened = nacl.box.open.after(boxed, nonce, shared);
+      if (opened) return decodeNote(opened);
+      // tag matched but box failed (corrupt/forged): fall through to the legacy interpretation
+    }
+  }
+  // legacy layout
+  const nonce = envelope.slice(32, 56);
+  const boxed = envelope.slice(56);
+  const opened = nacl.box.open.after(boxed, nonce, shared);
+  if (!opened) return null;
+  return decodeNote(opened);
 }
 
 // ---- transparent side ----
@@ -364,12 +384,29 @@ export async function spentNullifiers(actors) {
 
 export async function scanNotes(actors, wasm, account /* {nk, pk, encSk} */, opts = {}) {
   const { birthday = 0, cursor = 0, cachedNotes = [] } = opts;
-  const total = Number((await actors.ledger.status()).log_length);
   const from = Math.max(birthday, cursor);
-  const tail = await readNotes(actors, { from, to: total });
+  let total;
+  let tail;
+  if (actors.log) {
+    // An open engine's copy of the log (logCopy.js) is brought to hold the birthday on in any case, for
+    // the spent set and proofs: its records are read here instead of reading the same pages twice. The
+    // pages read are the ones the copy reads for the birthday, so the reads show nothing more.
+    await actors.log.cover(birthday);
+    total = actors.log.cursor;
+    tail = [];
+    for (let position = from; position < total; position++) {
+      const rec = await actors.log.blockAt(position);
+      if (rec === undefined) throw new Error(`the note log copy does not hold position ${position}`);
+      tail.push(rec);
+    }
+  } else {
+    total = Number((await actors.ledger.status()).log_length);
+    tail = await readNotes(actors, { from, to: total });
+  }
+  const opened = await openEnvelopes(account.encSk, tail.map((rec) => hexToBytes(rec.ciphertext)));
   const candidates = [];
-  for (const rec of tail) {
-    const note = openEnvelope(account.encSk, hexToBytes(rec.ciphertext));
+  for (const [i, rec] of tail.entries()) {
+    const note = opened[i];
     if (!note) continue;
     // The envelope opened with this account's key; the commitment proves the note is really addressed
     // to its shielded pk (and that the decrypted amount is the committed amount).
@@ -533,6 +570,24 @@ export async function saveCache(actors, account, { notes, cursor, birthday, rece
 
 // Returns { notes, cursor, birthday } on a fresh, authenticated, chain-consistent cache; null
 // (⇒ caller rescans from birthday) on any absence / auth failure / staleness.
+/// The notes this device saved at its last sync, read with no network call: authenticated and for this
+/// pool and host, but not checked against the chain. Only for showing the last balance seen while the
+/// sync runs; nothing is spent or proven from it. Null when nothing usable is saved.
+export async function peekCache(account, store) {
+  if (!cacheable(account) || !store) return null;
+  const blob = await store.get(CACHE_KEY);
+  if (!blob || blob.length < 24 + 16) return null;
+  const opened = nacl.secretbox.open(blob.slice(24), blob.slice(0, 24), account.cacheKey);
+  if (!opened) return null;
+  try {
+    const record = JSON.parse(new TextDecoder().decode(opened));
+    if (record.canisterId !== CANISTERS.zk_ledger || record.host !== HOST || !Array.isArray(record.notes)) return null;
+    return { notes: record.notes.map(deserializeNote), cursor: record.cursor };
+  } catch {
+    return null;
+  }
+}
+
 export async function loadCache(actors, account, store) {
   if (!cacheable(account) || !store) return null;
   const blob = await store.get(CACHE_KEY);
@@ -676,8 +731,12 @@ export async function syncWallet(
     creationBirthday = null,
     birthdayRecovery = BIRTHDAY_RECOVERY_ENABLED,
     fullRescan = false,
+    // the birthday is filed in the directory without waiting for it (a failed filing only costs a later
+    // device a longer search): the balance is not held back by an update call
+    publishInBackground = false,
   } = {}
 ) {
+  const publish = (b) => (publishInBackground ? void publishBirthday(actors, account, b) : publishBirthday(actors, account, b));
   const cached = fullRescan ? null : store ? await loadCache(actors, account, store) : null;
   const canBirthday = birthdayRecovery && birthdayCapable(account) && !!actors.directory;
   const creation = creationBirthday != null && creationBirthday > 0 ? creationBirthday : null;
@@ -704,9 +763,9 @@ export async function syncWallet(
       // below min(owned position); if nothing is owned, every position below the scan tip was
       // exhaustively checked and positions are append-only, so the tip itself is a floor.
       const bStar = scan.notes.length ? Math.min(...scan.notes.map((n) => n.position)) : scan.cursor;
-      if (recovered == null || bStar !== recovered) await publishBirthday(actors, account, bStar);
+      if (recovered == null || bStar !== recovered) await publish(bStar);
     } else if (creation != null && recovery && recovery.status === "absent" && from === creation) {
-      await publishBirthday(actors, account, creation);
+      await publish(creation);
     }
   }
 
